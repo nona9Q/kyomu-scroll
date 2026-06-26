@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>虚無スクロール</title>
+<title>虚無スクロール - 究極・超滑らか版</title>
 <style>
     body {
         margin: 0;
@@ -22,16 +22,17 @@
         position: absolute;
         top: 0; left: 0;
         width: 100%; height: 100%;
-        pointer-events: none; /* 基本は貫通させる */
+        pointer-events: none; /* 基本は触れないように貫通 */
         display: flex;
         flex-direction: column;
         justify-content: space-between;
         align-items: center;
-        padding: 60px 0;
+        padding: 80px 0;
         box-sizing: border-box;
-        transition: opacity 0.8s ease;
+        transition: opacity 1s ease;
     }
-    /* Zenモード（UI非表示）用クラス */
+    
+    /* Zenモード（UIを隠す） */
     .zen-mode #ui-layer {
         opacity: 0;
         pointer-events: none !important;
@@ -41,30 +42,31 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        pointer-events: auto; /* ここだけタッチ判定を有効にする */
+        pointer-events: auto; /* ここだけタッチ有効 */
     }
     #distance {
-        font-size: 36px;
+        font-size: 38px;
         font-weight: 200;
         letter-spacing: 2px;
         color: rgba(255, 255, 255, 0.9);
         font-variant-numeric: tabular-nums;
-        text-shadow: 0 0 15px rgba(100, 200, 255, 0.4);
+        text-shadow: 0 0 15px rgba(150, 200, 255, 0.4);
         cursor: pointer;
         padding: 10px 20px;
     }
     #distance-label {
-        font-size: 11px;
-        letter-spacing: 6px;
+        font-size: 10px;
+        letter-spacing: 8px;
         color: rgba(255, 255, 255, 0.3);
-        margin-top: 2px;
+        margin-top: 4px;
+        margin-right: -8px; /* 文字間隔のズレ補正 */
     }
     
-    /* リセットボタン（長押し） */
+    /* 長押しリセットボタン */
     #reset-btn {
-        margin-top: 20px;
+        margin-top: 24px;
         font-size: 9px;
-        letter-spacing: 3px;
+        letter-spacing: 4px;
         color: rgba(255, 255, 255, 0.2);
         padding: 10px;
         cursor: pointer;
@@ -77,22 +79,23 @@
         content: '';
         position: absolute;
         bottom: 0; left: 0;
-        width: 0%; height: 2px;
-        background-color: rgba(255, 255, 255, 0.6);
-        transition: width 0s; /* JSで制御 */
+        width: 0%; height: 1px;
+        background-color: rgba(255, 255, 255, 0.8);
+        transition: width 0s;
     }
     #reset-btn.holding::before {
         width: 100%;
-        transition: width 1.5s linear; /* 1.5秒で満タンに */
+        transition: width 1.2s linear; /* 1.2秒でリセット */
     }
     #reset-btn.holding {
-        color: rgba(255, 255, 255, 0.8);
+        color: rgba(255, 255, 255, 0.9);
     }
 
     #instruction {
         font-size: 10px;
         color: rgba(255, 255, 255, 0.15);
         letter-spacing: 2px;
+        transition: opacity 1s;
     }
 </style>
 </head>
@@ -102,13 +105,13 @@
 
 <div id="ui-layer">
     <div id="distance-container">
-        <!-- タップで切り替え可能 -->
+        <!-- タップで m / px 切り替え -->
         <div id="distance">0.00 m</div>
         <div id="distance-label">DEPTH</div>
         <!-- 長押しでリセット -->
         <div id="reset-btn">HOLD TO RESET</div>
     </div>
-    <div id="instruction">ダブルタップでUIを隠す</div>
+    <div id="instruction" id="guide">背景長押しでUIを隠す</div>
 </div>
 
 <script>
@@ -116,6 +119,7 @@
     const ctx = canvas.getContext('2d');
     const distanceEl = document.getElementById('distance');
     const resetBtn = document.getElementById('reset-btn');
+    const instruction = document.getElementById('instruction');
 
     let width, height;
     let scrollY = 0;
@@ -123,10 +127,9 @@
     let isDragging = false;
     let lastY = 0;
     
-    // --- データの永続化（LocalStorage） ---
-    // 保存されている値があれば読み込み、なければ0
+    // データ永続化
     let currentDepthPx = parseFloat(localStorage.getItem('kyomu_depth')) || 0; 
-    let displayUnit = localStorage.getItem('kyomu_unit') || 'm'; // 'm' or 'px'
+    let displayUnit = localStorage.getItem('kyomu_unit') || 'm'; 
 
     const CLICK_INTERVAL = 30;
     let lastClickScrollY = 0;
@@ -143,89 +146,74 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // --- パーティクル設定 ---
+    // --- 超滑らか絶対座標パーティクル ---
     class Particle {
         constructor() {
-            this.init((Math.random() - 0.5) * height * 2);
-        }
-        
-        init(startY) {
             this.baseX = (Math.random() - 0.5) * width * 1.5;
-            this.baseY = startY;
             this.baseZ = Math.random() * 1000 + 100;
             
-            // 描画用の実座標
-            this.x = this.baseX;
-            this.y = this.baseY;
-            this.z = this.baseZ;
+            // 描画範囲の高さ（上下にマージンを持たせる）
+            this.range = height + 400;
+            this.baseY = Math.random() * this.range;
 
-            this.lastX = this.x;
-            this.lastY = this.y; 
-            
-            this.baseSize = Math.random() * 1.5 + 0.5;
-            
-            // XYZそれぞれの固有の揺らぎ（位相）
             this.phaseX = Math.random() * Math.PI * 2;
             this.phaseY = Math.random() * Math.PI * 2;
             this.phaseZ = Math.random() * Math.PI * 2;
             
-            // 揺らぎのスピード（個体差）
             this.speedX = Math.random() * 0.01 + 0.005;
             this.speedY = Math.random() * 0.01 + 0.005;
             this.speedZ = Math.random() * 0.01 + 0.005;
+            
+            this.baseSize = Math.random() * 1.5 + 0.5;
+            this.lastPy = null; // 前フレームの画面上Y座標
         }
 
-        update(speed) {
-            this.lastX = this.x;
-            this.lastY = this.y;
-            
-            // スクロールによるY軸の移動（ベース座標を動かす）
-            this.baseY += speed * (1000 / this.z); 
-            
-            // --- 浮遊感（前後左右上下の動き）の計算 ---
+        update() {
             this.phaseX += this.speedX;
             this.phaseY += this.speedY;
             this.phaseZ += this.speedZ;
 
-            // ベース座標を中心にしてサイン波で往復運動させる。
-            // これにより「勝手にスクロールされ続けるバグ」を完全に解消。
-            this.x = this.baseX + Math.sin(this.phaseX) * 20; 
-            this.y = this.baseY + Math.sin(this.phaseY) * 20;
-            this.z = this.baseZ + Math.sin(this.phaseZ) * 50;
+            // スクロール距離(currentDepthPx)から絶対的なY座標を計算
+            // これにより指の動きと1ドットの狂いもなく完全同期する
+            let scrolledY = this.baseY - currentDepthPx * (1000 / this.baseZ);
+            
+            // 画面外に出たら反対側へループ（-200 ~ height + 200）
+            let wrappedY = ((scrolledY % this.range) + this.range) % this.range - 200;
 
-            // ワープ処理（ベース座標で判定）
-            const margin = 200; 
-            if (this.baseY > height + margin) {
-                this.init(-margin);
-                this.lastX = this.x;
-                this.lastY = this.y; 
-            } else if (this.baseY < -margin) {
-                this.init(height + margin);
-                this.lastX = this.x;
-                this.lastY = this.y;
-            }
+            this.x = this.baseX + Math.sin(this.phaseX) * 20;
+            this.y = wrappedY + Math.sin(this.phaseY) * 20;
+            this.z = this.baseZ + Math.sin(this.phaseZ) * 50;
         }
 
         draw() {
-            // Z軸がマイナス（カメラの後ろ）にいった場合は描画しない
             if (this.z < 10) return;
 
             let scale = 1000 / this.z;
             let px = width / 2 + this.x * scale;
             let py = this.y;
-            let lastPx = width / 2 + this.lastX * scale;
-            let lastPy = this.lastY;
-            
             let size = this.baseSize * scale;
 
-            let baseHue = (Math.abs(currentDepthPx) / 40) % 360;
+            // ワープした時や初回の描画では、尾を引かずに点を打つ
+            if (this.lastPy === null || Math.abs(py - this.lastPy) > this.range / 2) {
+                this.lastPy = py;
+            }
+
+            // 【ジグザグ防止の極意】
+            // 前のフレームのX座標は使わず、「現在のX座標」を基準にY軸方向だけに直線を引く。
+            // これにより、横揺れしながら縦に爆速で移動しても、線が斜めに折れ曲がらない。
+            let startPx = px;
+            let startPy = this.lastPy;
+            
+            // 次のフレームのために現在のYを記憶
+            this.lastPy = py;
+
+            let baseHue = (Math.abs(currentDepthPx) / 50) % 360;
             let saturation = 75;
             let lightness = Math.min(50 + Math.abs(velocityY) * 1.5, 95);
             
-            // 奥行きによる透明度 ＋ 前後移動（Z軸の揺らぎ）によるホタルのような明滅
             let zAlpha = 1 - (this.z / 1200);
-            let blinkAlpha = (Math.sin(this.phaseZ) + 1) / 2; // 0.0 ~ 1.0
-            let baseAlpha = zAlpha * (0.5 + blinkAlpha * 0.5);
+            let blinkAlpha = (Math.sin(this.phaseZ) + 1) / 2; 
+            let baseAlpha = zAlpha * (0.4 + blinkAlpha * 0.6);
 
             let edgeAlpha = 1.0;
             const fadeDistance = 150; 
@@ -239,7 +227,7 @@
             if (finalAlpha <= 0) return;
 
             ctx.beginPath();
-            ctx.moveTo(lastPx, lastPy);
+            ctx.moveTo(startPx, startPy);
             ctx.lineTo(px, py);
             
             ctx.lineWidth = size;
@@ -253,80 +241,80 @@
         particles.push(new Particle());
     }
 
-    // --- ハプティクス（音は完全削除） ---
+    // --- ハプティクス（純粋な振動のみ） ---
     function triggerHaptic() {
         if (navigator.vibrate) navigator.vibrate(3);
     }
 
-    // --- UIイベント（単位切替 / リセット / Zenモード） ---
+    // --- UI操作 ---
 
     // 単位の切り替え
     distanceEl.addEventListener('pointerdown', (e) => {
-        e.stopPropagation(); // 背景スクロールの誤爆を防ぐ
+        e.stopPropagation(); 
         displayUnit = displayUnit === 'm' ? 'px' : 'm';
         localStorage.setItem('kyomu_unit', displayUnit);
         updateDistanceUI();
     });
 
-    // 長押しリセット機能
+    // リセット長押し
     let resetTimer = null;
     resetBtn.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         resetBtn.classList.add('holding');
-        // 1.5秒間長押しでリセット実行
         resetTimer = setTimeout(() => {
             currentDepthPx = 0;
             localStorage.setItem('kyomu_depth', 0);
             updateDistanceUI();
             resetBtn.classList.remove('holding');
-            if (navigator.vibrate) navigator.vibrate([10, 50, 10]); // リセット完了の振動
-        }, 1500);
+            if (navigator.vibrate) navigator.vibrate([10, 50, 10]); 
+        }, 1200);
     });
 
-    // 指を離したらリセットキャンセル
     const cancelReset = () => {
-        if (resetTimer) {
-            clearTimeout(resetTimer);
-            resetTimer = null;
-        }
+        if (resetTimer) clearTimeout(resetTimer);
         resetBtn.classList.remove('holding');
     };
     resetBtn.addEventListener('pointerup', cancelReset);
     resetBtn.addEventListener('pointerleave', cancelReset);
 
-    // ダブルタップでZenモード（UI非表示）
-    let lastTapTime = 0;
-    window.addEventListener('pointerdown', (e) => {
-        const currentTime = new Date().getTime();
-        const tapLength = currentTime - lastTapTime;
-        // UI要素以外をタップし、かつ300ms以内の連続タップなら発動
-        if (tapLength < 300 && tapLength > 0 && e.target === canvas) {
-            document.body.classList.toggle('zen-mode');
-        }
-        lastTapTime = currentTime;
-    });
+    // --- 背景（Zenモード ＆ スクロール）操作 ---
+    let zenTimer = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
 
-    // --- 背景スクロール操作 ---
     window.addEventListener('pointerdown', (e) => {
-        if (e.target !== canvas) return; // UI操作時はスクロールしない
+        if (e.target !== canvas) return;
         isDragging = true;
         lastY = e.clientY;
+        touchStartX = e.clientX;
+        touchStartY = e.clientY;
         velocityY = 0;
         
-        // 操作を始めたら案内文を消す
-        const inst = document.getElementById('instruction');
-        if (inst) inst.style.opacity = '0';
+        instruction.style.opacity = '0'; // 案内を消す
+
+        // 何もない場所を1秒長押しでZenモード切替
+        zenTimer = setTimeout(() => {
+            document.body.classList.toggle('zen-mode');
+            if (navigator.vibrate) navigator.vibrate([5, 50, 5]); // 発動の合図
+        }, 1000);
     });
 
     window.addEventListener('pointermove', (e) => {
         if (!isDragging) return;
         const currentY = e.clientY;
+        const currentX = e.clientX;
         const delta = currentY - lastY;
+        
+        // 指が少しでも動いたらZenモードの長押し判定をキャンセル
+        if (Math.abs(currentX - touchStartX) > 10 || Math.abs(currentY - touchStartY) > 10) {
+            if (zenTimer) {
+                clearTimeout(zenTimer);
+                zenTimer = null;
+            }
+        }
         
         scrollY += delta;
         currentDepthPx -= delta; 
-        
-        // 常にローカルストレージに保存
         localStorage.setItem('kyomu_depth', currentDepthPx);
         
         velocityY = delta;
@@ -338,6 +326,7 @@
 
     window.addEventListener('pointerup', () => {
         isDragging = false;
+        if (zenTimer) clearTimeout(zenTimer);
     });
 
     function checkClick() {
@@ -348,30 +337,26 @@
         }
     }
 
-    // UI更新関数
     function updateDistanceUI() {
         if (displayUnit === 'm') {
             const PIXEL_TO_METER = 0.000264583;
             const meters = (currentDepthPx * PIXEL_TO_METER).toFixed(2);
             distanceEl.innerText = `${meters} m`;
         } else {
-            // px単位（小数点なし）
             const pxs = Math.floor(currentDepthPx);
             distanceEl.innerText = `${pxs} px`;
         }
     }
-    // 初期ロード時に1回実行
     updateDistanceUI();
 
     // --- 描画ループ ---
     function draw() {
         if (!isDragging) {
-            // スクロールの微小な残存を防ぐため、一定以下なら完全に0にする
-            if (Math.abs(velocityY) > 0.05) {
+            if (Math.abs(velocityY) > 0.1) {
                 scrollY += velocityY;
                 currentDepthPx -= velocityY; 
                 localStorage.setItem('kyomu_depth', currentDepthPx);
-                velocityY *= 0.96; 
+                velocityY *= 0.95; 
                 checkClick();
                 updateDistanceUI();
             } else {
@@ -386,7 +371,7 @@
         ctx.globalCompositeOperation = 'lighter';
 
         for (let p of particles) {
-            p.update(velocityY); 
+            p.update(); 
             p.draw();
         }
 
